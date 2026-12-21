@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>반도체 공정 대시보드</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="page">
+    <header class="page-header">
+      <h1>반도체 공정 대시보드</h1>
+      <time class="clock" id="clock"></time>
+    </header>
+
+    <!-- 카드와 표의 내용은 script.js가 채웁니다 -->
+    <section class="kpi-grid" id="kpi-grid" aria-label="핵심 지표"></section>
+
+    <section class="panel" aria-labelledby="table-title">
+      <div class="panel-header">
+        <h2 id="table-title">라인별 현황</h2>
+        <p class="legend"><span class="target-key" aria-hidden="true"></span><span id="target-label"></span></p>
+      </div>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="table-title">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">라인</th>
+              <th scope="col">상태</th>
+              <th scope="col">수율</th>
+              <th scope="col" class="num">온도</th>
+              <th scope="col" class="num">설정 온도</th>
+              <th scope="col">알람</th>
+            </tr>
+          </thead>
+          <tbody id="line-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script src="script.js"></script>
+</body>
+</html>
