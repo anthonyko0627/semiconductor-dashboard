@@ -33,7 +33,7 @@ npm run dev
 
 | 주소 | 화면 |
 |---|---|
-| `/` | 대시보드로 가는 첫 화면 |
+| `/` | `/dashboard`로 바로 이동 |
 | `/dashboard` | 전체 현황 |
 | `/dashboard/lines/1` ~ `/dashboard/lines/4` | 라인별 상세 |
 | `/dashboard/equipment` | 설비 |
