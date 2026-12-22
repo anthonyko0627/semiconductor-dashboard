@@ -53,6 +53,12 @@ store/        전역 저장소
 - **주의**: 알람이 있거나 수율이 목표(92%)보다 낮음
 - **정상**: 그 외
 
-예시 값은 `lib/lines.ts`에서 바꿀 수 있습니다.
+## Supabase 연결
+
+1. Supabase 프로젝트의 SQL Editor에서 `supabase/schema.sql`을 실행합니다.
+2. `.env.example`을 `.env.local`로 복사하고 Project URL과 Publishable key를 넣습니다.
+3. 개발 서버를 다시 시작합니다.
+
+접속 정보가 없으면 `lib/lines.ts`의 예시 데이터를 보여 줍니다. DB 값을 바꾼 뒤에는 화면을 새로고침합니다.
 
 루트의 `index.html`, `style.css`, `script.js`는 처음 만든 HTML 시안이며 Next.js 앱에서는 쓰지 않습니다.

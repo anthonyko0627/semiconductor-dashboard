@@ -1,4 +1,4 @@
-// 시안용 예시 데이터입니다. 이 값만 바꾸면 카드와 표가 함께 바뀝니다.
+// 타입과 상태 판단 규칙. LINES는 Supabase를 연결하지 않았을 때 보여 주는 예시 데이터입니다.
 export const YIELD_TARGET = 92; // 목표 수율(%)
 
 export type StatusLevel = "good" | "warning" | "critical";
