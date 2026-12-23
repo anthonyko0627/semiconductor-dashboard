@@ -1,201 +1,268 @@
--- 공정 2(산화): 테이블, 시연용 기준값, 30초 목업 생성 (#10, #11, #13)
--- 먼저 README 1단계(bandoche 스키마와 bandoche_app 계정)와 20261222153000_fabscope_cron.sql을 실행해야 합니다.
--- 수치는 docs/process-criteria.md의 가상 시연용 값입니다. 실제 설비 설정에 사용하지 않습니다.
+-- 산화 공정 (#10, #11, #13). 공통 공정 스키마(#2)와 pg_cron 설치 후 SQL Editor에서 실행한다.
+-- 수치는 docs/process-criteria.md의 가상 시연용 값이다.
 BEGIN;
-CREATE EXTENSION IF NOT EXISTS pg_cron;
+SET LOCAL search_path = pg_catalog;
 
-CREATE TABLE IF NOT EXISTS bandoche.oxidation_equipment (
-  equipment_id text PRIMARY KEY,
-  name text NOT NULL,
-  description text NOT NULL
-);
+ALTER TABLE bandoche.equipment ADD COLUMN IF NOT EXISTS description text;
+INSERT INTO bandoche.equipment (equipment_id, process, name)
+VALUES ('FUR-02', 'oxidation', '확산로 2') ON CONFLICT DO NOTHING;
+UPDATE bandoche.equipment SET description = '수평형 확산로. 보트의 입구·중앙·출구 웨이퍼를 한 장씩 검사합니다.'
+WHERE process = 'oxidation' AND description IS NULL;
 
-CREATE TABLE IF NOT EXISTS bandoche.oxidation_criteria (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  equipment_id text NOT NULL REFERENCES bandoche.oxidation_equipment,
-  method text NOT NULL CHECK (method IN ('dry', 'wet')),
-  item text NOT NULL CHECK (item IN ('thickness', 'temperature', 'nonuniformity')),
-  target numeric CHECK (target > 0),
-  normal_limit numeric NOT NULL CHECK (normal_limit >= 0),
-  warning_limit numeric NOT NULL,
-  unit text NOT NULL,
-  version integer NOT NULL,
-  changed_by text NOT NULL,
-  reason text NOT NULL,
-  effective_from timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (equipment_id, method, item, version),
-  CHECK (normal_limit < warning_limit),
-  CHECK ((item = 'nonuniformity') = (target IS NULL))
-);
+INSERT INTO bandoche.thresholds
+  (equipment_id, metric, method, unit, limit_unit, target, normal_limit, warning_limit,
+   version, effective_from, changed_by, reason)
+SELECT e.equipment_id, c.metric, c.method, c.unit, c.limit_unit, c.target, c.normal_limit, c.warning_limit,
+       1, timestamptz '2026-01-01 00:00:00+00', '초기 설정', '팀 시연 판정표'
+FROM bandoche.equipment e
+CROSS JOIN (VALUES
+  ('oxide_thickness_nm', 'dry', 'nm', '%', 100::numeric, 3::numeric, 5::numeric),
+  ('oxide_thickness_nm', 'wet', 'nm', '%', 500, 3, 5),
+  ('furnace_temp_c', 'dry', '°C', '°C', 1000, 5, 10),
+  ('furnace_temp_c', 'wet', '°C', '°C', 1000, 5, 10),
+  ('nonuniformity_pct', 'dry', '%', '%', NULL, 2, 4),
+  ('nonuniformity_pct', 'wet', '%', '%', NULL, 2, 4)
+) AS c(metric, method, unit, limit_unit, target, normal_limit, warning_limit)
+WHERE e.process = 'oxidation'
+ON CONFLICT DO NOTHING;
 
-CREATE TABLE IF NOT EXISTS bandoche.oxidation_batches (
-  batch_id text PRIMARY KEY,
-  equipment_id text NOT NULL REFERENCES bandoche.oxidation_equipment,
-  method text NOT NULL CHECK (method IN ('dry', 'wet')),
-  started_at timestamptz NOT NULL,
-  ended_at timestamptz
-);
-CREATE INDEX IF NOT EXISTS oxidation_batches_started ON bandoche.oxidation_batches (started_at);
-
-CREATE TABLE IF NOT EXISTS bandoche.oxidation_signals (
-  batch_id text NOT NULL REFERENCES bandoche.oxidation_batches ON DELETE CASCADE,
-  measured_at timestamptz NOT NULL,
-  stage text NOT NULL CHECK (stage IN ('heating', 'oxidizing', 'cooling', 'inspection')),
-  elapsed_s integer NOT NULL,
-  furnace_temp_c numeric(6, 1) NOT NULL,
-  gas_flow_slm numeric(5, 2) NOT NULL,
-  recovered boolean NOT NULL DEFAULT false,
-  PRIMARY KEY (batch_id, measured_at)
-);
-
-CREATE TABLE IF NOT EXISTS bandoche.oxidation_inspections (
-  batch_id text NOT NULL REFERENCES bandoche.oxidation_batches ON DELETE CASCADE,
-  position text NOT NULL CHECK (position IN ('inlet', 'middle', 'outlet')),
-  wafer_id text NOT NULL,
-  lot_id text NOT NULL,
-  oxide_thickness_nm numeric(7, 2) NOT NULL CHECK (oxide_thickness_nm > 0),
-  measured_at timestamptz NOT NULL,
-  PRIMARY KEY (batch_id, position)
-);
-
-CREATE TABLE IF NOT EXISTS bandoche.oxidation_clock (
+CREATE TABLE IF NOT EXISTS bandoche.oxidation_sample_clock (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   next_at timestamptz NOT NULL
 );
-
-INSERT INTO bandoche.oxidation_equipment VALUES
-  ('FUR-01', '확산로 1', '수평형 확산로. 보트의 입구·중앙·출구 웨이퍼를 한 장씩 검사합니다.'),
-  ('FUR-02', '확산로 2', '수평형 확산로. 건식과 습식 배치를 번갈아 처리합니다.')
+ALTER TABLE bandoche.oxidation_sample_clock ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON bandoche.oxidation_sample_clock FROM PUBLIC, anon, authenticated;
+-- 첫 실행에서 최근 2시간을 채운다.
+INSERT INTO bandoche.oxidation_sample_clock (next_at)
+VALUES (date_bin('10 minutes', now() - interval '2 hours', timestamptz 'epoch'))
 ON CONFLICT DO NOTHING;
 
-INSERT INTO bandoche.oxidation_criteria
-  (equipment_id, method, item, target, normal_limit, warning_limit, unit, version, changed_by, reason, effective_from)
-SELECT e.equipment_id, c.method, c.item, c.target, c.normal_limit, c.warning_limit, c.unit,
-       1, '초기 설정', '팀 시연 판정표', timestamptz '2026-01-01'
-FROM bandoche.oxidation_equipment e
-CROSS JOIN (VALUES
-  ('dry', 'thickness', 100::numeric, 3::numeric, 5::numeric, '%'),
-  ('wet', 'thickness', 500, 3, 5, '%'),
-  ('dry', 'temperature', 1000, 5, 10, '°C'),
-  ('wet', 'temperature', 1000, 5, 10, '°C'),
-  ('dry', 'nonuniformity', NULL, 2, 4, '%'),
-  ('wet', 'nonuniformity', NULL, 2, 4, '%')
-) AS c(method, item, target, normal_limit, warning_limit, unit)
-ON CONFLICT DO NOTHING;
+-- 아직 판정하지 않은 산화 측정값을 측정 순서대로 판정하고 알람을 발생·해제한다.
+CREATE OR REPLACE FUNCTION bandoche.assess_oxidation(p_from timestamptz, p_to timestamptz)
+RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
+DECLARE
+  item record;
+  rule bandoche.thresholds%ROWTYPE;
+  diff numeric;
+  lvl text;
+  alarm bigint;
+BEGIN
+  FOR item IN
+    SELECT m.measurement_id, m.equipment_id, m.measured_at, r.method, r.started_at, w.position,
+      CASE m.stage WHEN 'hold' THEN 'furnace_temp_c' WHEN 'oxide' THEN 'oxide_thickness_nm'
+        ELSE 'nonuniformity_pct' END AS metric,
+      CASE m.stage WHEN 'hold' THEN round(m.furnace_temp_c::numeric, 1) WHEN 'oxide' THEN m.oxide_thickness_nm
+        ELSE m.nonuniformity_pct END AS value
+    FROM bandoche.measurements m
+    JOIN bandoche.equipment e ON e.equipment_id = m.equipment_id AND e.process = 'oxidation'
+    JOIN bandoche.process_runs r ON r.run_id = m.run_id
+    LEFT JOIN bandoche.run_wafers w ON w.run_id = m.run_id AND w.wafer_id = m.wafer_id
+    -- 온도 판정은 산화 유지 구간에만 적용한다.
+    WHERE m.stage IN ('hold', 'oxide', 'uniformity') AND m.measured_at BETWEEN p_from AND p_to
+      AND NOT EXISTS (SELECT 1 FROM bandoche.assessments a WHERE a.measurement_id = m.measurement_id)
+    ORDER BY m.measured_at, m.measurement_id
+  LOOP
+    -- 배치 시작 시각에 유효한 가장 새 기준을 쓴다.
+    SELECT * INTO rule FROM bandoche.thresholds t
+      WHERE t.equipment_id = item.equipment_id AND t.metric = item.metric AND t.method = item.method
+        AND t.effective_from <= item.started_at
+      ORDER BY t.effective_from DESC LIMIT 1;
+    CONTINUE WHEN NOT FOUND;
 
--- 키가 같으면 항상 같은 -1 ~ 1 값: 복구로 다시 만들어도 결과가 같습니다.
-CREATE OR REPLACE FUNCTION bandoche.oxidation_noise(key text)
-RETURNS numeric LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
-  SELECT ((('x' || substr(md5(key), 1, 7))::bit(28)::integer) / 134217727.5 - 1)::numeric
+    diff := CASE item.metric
+      WHEN 'oxide_thickness_nm' THEN abs(item.value - rule.target) * 100 / rule.target
+      WHEN 'furnace_temp_c' THEN abs(item.value - rule.target)
+      ELSE item.value END;
+    -- 경계값은 낮은 등급에 넣고, 결측은 판정 대기로 둔다.
+    lvl := CASE WHEN diff IS NULL THEN 'pending' WHEN diff <= rule.normal_limit THEN 'normal'
+      WHEN diff <= rule.warning_limit THEN 'warning' ELSE 'danger' END;
+    alarm := NULL;
+    IF lvl <> 'pending' THEN
+      SELECT a.alarm_id INTO alarm FROM bandoche.alarms a
+        WHERE a.equipment_id = item.equipment_id AND a.metric = item.metric AND a.method = item.method
+          AND a.position IS NOT DISTINCT FROM item.position AND a.cleared_at IS NULL
+        FOR UPDATE;
+      IF lvl = 'normal' THEN
+        UPDATE bandoche.alarms SET cleared_at = item.measured_at
+          WHERE alarm_id = alarm AND opened_at <= item.measured_at;
+      ELSIF alarm IS NULL THEN
+        INSERT INTO bandoche.alarms (equipment_id, metric, method, position, opened_at)
+          VALUES (item.equipment_id, item.metric, item.method, item.position, item.measured_at)
+          RETURNING alarm_id INTO alarm;
+      END IF;
+    END IF;
+    INSERT INTO bandoche.assessments (measurement_id, threshold_id, level, value, alarm_id)
+      VALUES (item.measurement_id, rule.threshold_id, lvl, item.value, alarm);
+  END LOOP;
+END;
 $$;
 
 -- 배치 하나는 10분(시연용): 승온 1분, 산화 6분, 냉각 2분 30초, 검사.
--- 배치 번호에 따라 정상, 위치별 편차, 온도 이탈, 얇은 막을 되풀이합니다.
-CREATE OR REPLACE FUNCTION bandoche.tick_oxidation()
-RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
+-- 배치 번호에 따라 정상, 위치별 편차, 온도 이탈, 얇은 막을 되풀이한다.
+CREATE OR REPLACE FUNCTION bandoche.tick_oxidation_samples(p_now timestamptz DEFAULT now())
+RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog SET timezone = 'UTC' AS $$
 DECLARE
-  slot timestamptz := date_bin('30 seconds', now(), timestamptz 'epoch');
+  latest_slot timestamptz := date_bin('30 seconds', p_now, timestamptz 'epoch');
   first_slot timestamptz;
+  last_slot timestamptz;
   ts timestamptz;
-  furnace record;
   start_at timestamptz;
   elapsed integer;
   batch_no bigint;
   scenario integer;
+  furnace record;
   batch text;
   kind text;
   phase text;
+  job bigint;
   temp numeric;
 BEGIN
-  SELECT next_at INTO STRICT first_slot FROM bandoche.oxidation_clock WHERE singleton FOR UPDATE;
-  IF first_slot > slot THEN RETURN; END IF;
-  -- 오래 멈춘 뒤에는 최근 하루만 복구합니다.
-  first_slot := greatest(first_slot, slot - interval '1 day');
+  SELECT next_at INTO STRICT first_slot FROM bandoche.oxidation_sample_clock WHERE singleton FOR UPDATE;
+  IF first_slot > latest_slot THEN RETURN; END IF;
+  first_slot := greatest(first_slot, latest_slot - interval '90 days' + interval '30 seconds');
+  -- 긴 중단 뒤에도 한 번에 600시점까지만 순서대로 복구한다.
+  last_slot := least(latest_slot, first_slot + 599 * interval '30 seconds');
 
-  FOR ts IN SELECT generate_series(first_slot, slot, interval '30 seconds') LOOP
+  FOR ts IN SELECT t FROM generate_series(first_slot, last_slot, interval '30 seconds') t ORDER BY t LOOP
     start_at := date_bin('10 minutes', ts, timestamptz 'epoch');
     elapsed := extract(epoch FROM ts - start_at)::integer;
     batch_no := (extract(epoch FROM start_at) / 600)::bigint;
 
     FOR furnace IN SELECT * FROM (VALUES ('FUR-01', 0), ('FUR-02', 1)) AS f(id, idx) LOOP
-      batch := furnace.id || '-' || to_char(start_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MI');
+      batch := 'OX10-' || furnace.id || '-' || to_char(start_at, 'YYYYMMDDHH24MI');
       kind := CASE WHEN (batch_no + furnace.idx) % 2 = 0 THEN 'dry' ELSE 'wet' END;
       scenario := ((batch_no + furnace.idx * 2) % 5)::integer;
-      phase := CASE WHEN elapsed < 60 THEN 'heating' WHEN elapsed < 420 THEN 'oxidizing'
-                    WHEN elapsed < 570 THEN 'cooling' ELSE 'inspection' END;
-      temp := CASE phase
-          WHEN 'heating' THEN 600 + elapsed * 6
-          WHEN 'oxidizing' THEN 1000 + CASE WHEN scenario = 2 AND elapsed BETWEEN 180 AND 300 THEN 12 ELSE 0 END
-          WHEN 'cooling' THEN 1000 - (elapsed - 420) * 2
-          ELSE 650 END
-        + bandoche.oxidation_noise(batch || elapsed || 't') * 2;
 
-      INSERT INTO bandoche.oxidation_batches (batch_id, equipment_id, method, started_at)
-      VALUES (batch, furnace.id, kind, start_at) ON CONFLICT DO NOTHING;
+      SELECT run_id INTO job FROM bandoche.process_runs WHERE batch_id = batch;
+      IF NOT FOUND THEN
+        INSERT INTO bandoche.process_runs (equipment_id, batch_id, method, started_at)
+          VALUES (furnace.id, batch, kind, start_at) RETURNING run_id INTO job;
+        INSERT INTO bandoche.run_wafers (run_id, wafer_id, lot_id, position)
+          SELECT job, batch || '-' || p.no, 'OX10-LOT-' || to_char(start_at, 'YYYYMMDDHH24MI'), p.position
+          FROM (VALUES ('inlet', '01'), ('middle', '13'), ('outlet', '25')) AS p(position, no);
+      END IF;
 
-      INSERT INTO bandoche.oxidation_signals
-      VALUES (batch, ts, phase, elapsed, temp,
-              CASE WHEN phase = 'oxidizing'
-                   THEN 5 + bandoche.oxidation_noise(batch || elapsed || 'g') * 0.2 ELSE 0 END,
-              ts < slot)
-      ON CONFLICT DO NOTHING;
-
-      IF phase = 'inspection' THEN
-        INSERT INTO bandoche.oxidation_inspections
-        SELECT batch, p.position, batch || '-W' || p.wafer, 'LOT-' || to_char(start_at, 'YYMMDD'),
-               (CASE kind WHEN 'dry' THEN 100 ELSE 500 END) * (1
-                 + CASE scenario WHEN 1 THEN p.slope * 0.05 WHEN 3 THEN -0.04 ELSE 0 END
-                 + bandoche.oxidation_noise(batch || p.position) * 0.008),
-               ts
-        FROM (VALUES ('inlet', '01', -1), ('middle', '13', 0), ('outlet', '25', 1)) AS p(position, wafer, slope)
+      IF elapsed < 570 THEN
+        phase := CASE WHEN elapsed < 60 THEN 'heat' WHEN elapsed < 420 THEN 'hold' ELSE 'cool' END;
+        temp := CASE phase
+            WHEN 'heat' THEN 600 + elapsed * 6
+            WHEN 'hold' THEN 1000 + CASE WHEN scenario = 2 AND elapsed BETWEEN 180 AND 300 THEN 12 ELSE 0 END
+            ELSE 1000 - (elapsed - 420) * 2 END
+          + (abs(hashtext(batch || elapsed)::bigint) % 401 - 200) / 100.0;
+        INSERT INTO bandoche.measurements
+          (run_id, equipment_id, measured_at, stage, recovered, furnace_temp_c, elapsed_s, gas_flow_slm)
+        VALUES (job, furnace.id, ts, phase, ts < latest_slot, round(temp, 1), elapsed,
+          CASE WHEN phase = 'hold' THEN 5 + (abs(hashtext(batch || elapsed || 'g')::bigint) % 41 - 20) / 100.0 ELSE 0 END)
         ON CONFLICT DO NOTHING;
-        UPDATE bandoche.oxidation_batches SET ended_at = ts WHERE batch_id = batch AND ended_at IS NULL;
+      ELSE
+        INSERT INTO bandoche.measurements
+          (run_id, equipment_id, measured_at, stage, recovered, wafer_id, oxide_thickness_nm)
+        SELECT job, furnace.id, ts, 'oxide', ts < latest_slot, w.wafer_id,
+          round((CASE kind WHEN 'dry' THEN 100 ELSE 500 END) * (1
+            + CASE scenario
+                WHEN 1 THEN 0.05 * CASE w.position WHEN 'inlet' THEN -1 WHEN 'outlet' THEN 1 ELSE 0 END
+                WHEN 3 THEN -0.04 ELSE 0 END
+            + (abs(hashtext(batch || w.position)::bigint) % 161 - 80) / 10000.0), 2)
+        FROM bandoche.run_wafers w WHERE w.run_id = job
+        ON CONFLICT DO NOTHING;
+        INSERT INTO bandoche.measurements
+          (run_id, equipment_id, measured_at, stage, recovered, nonuniformity_pct)
+        SELECT job, furnace.id, ts, 'uniformity', ts < latest_slot,
+          (max(oxide_thickness_nm) - min(oxide_thickness_nm)) * 100 / (2 * avg(oxide_thickness_nm))
+        FROM bandoche.measurements WHERE run_id = job AND stage = 'oxide'
+        HAVING count(*) = 3
+        ON CONFLICT DO NOTHING;
+        UPDATE bandoche.process_runs SET ended_at = ts WHERE run_id = job AND ended_at IS NULL;
       END IF;
     END LOOP;
   END LOOP;
 
-  UPDATE bandoche.oxidation_clock SET next_at = slot + interval '30 seconds' WHERE singleton;
+  PERFORM bandoche.assess_oxidation(first_slot, last_slot);
+  UPDATE bandoche.oxidation_sample_clock SET next_at = last_slot + interval '30 seconds' WHERE singleton;
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION bandoche.prune_oxidation()
+CREATE OR REPLACE FUNCTION bandoche.prune_oxidation_samples(p_now timestamptz DEFAULT now())
 RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
+DECLARE
+  cutoff timestamptz := p_now - interval '90 days';
+  old_alarms bigint[];
 BEGIN
-  DELETE FROM bandoche.oxidation_batches WHERE started_at <= now() - interval '90 days';
+  SELECT array_agg(DISTINCT a.alarm_id) INTO old_alarms
+  FROM bandoche.process_runs r JOIN bandoche.measurements m USING (run_id)
+  JOIN bandoche.assessments a USING (measurement_id)
+  WHERE r.batch_id LIKE 'OX10-%' AND m.measured_at <= cutoff AND a.alarm_id IS NOT NULL;
+
+  DELETE FROM bandoche.measurements m USING bandoche.process_runs r
+  WHERE m.run_id = r.run_id AND r.batch_id LIKE 'OX10-%' AND m.measured_at <= cutoff;
+  DELETE FROM bandoche.alarms l
+  WHERE l.alarm_id = ANY(old_alarms) AND l.cleared_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM bandoche.assessments a WHERE a.alarm_id = l.alarm_id);
+  DELETE FROM bandoche.run_wafers w USING bandoche.process_runs r
+  WHERE w.run_id = r.run_id AND r.batch_id LIKE 'OX10-%' AND r.started_at <= cutoff
+    AND NOT EXISTS (SELECT 1 FROM bandoche.measurements m WHERE m.run_id = r.run_id);
+  DELETE FROM bandoche.process_runs r
+  WHERE r.batch_id LIKE 'OX10-%' AND r.started_at <= cutoff
+    AND NOT EXISTS (SELECT 1 FROM bandoche.run_wafers w WHERE w.run_id = r.run_id);
   DELETE FROM cron.job_run_details
-  WHERE end_time <= now() - interval '7 days'
-    AND jobid IN (SELECT jobid FROM cron.job
-      WHERE jobname IN ('fabscope-oxidation', 'fabscope-oxidation-cleanup') AND username = current_user);
+  WHERE end_time <= p_now - interval '7 days' AND jobid IN (
+    SELECT jobid FROM cron.job WHERE username = current_user
+      AND jobname IN ('fabscope-oxidation-samples', 'fabscope-oxidation-prune'));
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION bandoche.tick_oxidation(), bandoche.prune_oxidation(),
-  bandoche.oxidation_noise(text) FROM PUBLIC, anon, authenticated;
-
--- 앱 계정은 읽기와 기준값 새 버전 추가만 할 수 있습니다. 기존 버전은 고치거나 지울 수 없습니다.
-DO $$
-DECLARE name text;
+-- #13. 앱 계정에는 테이블 쓰기 권한을 주지 않고, 아래 두 함수만 실행하게 한다.
+CREATE OR REPLACE FUNCTION bandoche.save_oxidation_threshold(
+  p_equipment text, p_metric text, p_method text, p_target numeric,
+  p_normal numeric, p_warning numeric, p_by text, p_reason text)
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  next_version integer;
 BEGIN
-  FOREACH name IN ARRAY ARRAY['oxidation_equipment', 'oxidation_criteria', 'oxidation_batches',
-                              'oxidation_signals', 'oxidation_inspections', 'oxidation_clock'] LOOP
-    EXECUTE format('ALTER TABLE bandoche.%I ENABLE ROW LEVEL SECURITY', name);
-    EXECUTE format('REVOKE ALL ON bandoche.%I FROM PUBLIC, anon, authenticated', name);
-    IF name <> 'oxidation_clock' THEN
-      EXECUTE format('GRANT SELECT ON bandoche.%I TO bandoche_app', name);
-      EXECUTE format('DROP POLICY IF EXISTS %I ON bandoche.%I', name || '_read', name);
-      EXECUTE format('CREATE POLICY %I ON bandoche.%I FOR SELECT TO bandoche_app USING (true)', name || '_read', name);
-    END IF;
+  IF NOT EXISTS (SELECT 1 FROM bandoche.equipment WHERE equipment_id = p_equipment AND process = 'oxidation')
+     OR p_metric NOT IN ('oxide_thickness_nm', 'furnace_temp_c', 'nonuniformity_pct')
+     OR p_method NOT IN ('dry', 'wet')
+     OR (p_metric = 'nonuniformity_pct') <> (p_target IS NULL)
+     OR coalesce(btrim(p_by), '') = '' OR coalesce(btrim(p_reason), '') = ''
+  THEN RAISE EXCEPTION 'invalid oxidation threshold'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtext(p_equipment || p_metric || p_method));
+  SELECT coalesce(max(version), 0) + 1 INTO next_version FROM bandoche.thresholds
+    WHERE equipment_id = p_equipment AND metric = p_metric AND method = p_method;
+  INSERT INTO bandoche.thresholds
+    (equipment_id, metric, method, unit, limit_unit, target, normal_limit, warning_limit,
+     version, effective_from, changed_by, reason)
+  VALUES (p_equipment, p_metric, p_method,
+    CASE p_metric WHEN 'oxide_thickness_nm' THEN 'nm' WHEN 'furnace_temp_c' THEN '°C' ELSE '%' END,
+    CASE p_metric WHEN 'furnace_temp_c' THEN '°C' ELSE '%' END,
+    p_target, p_normal, p_warning, next_version, clock_timestamp(), btrim(p_by), btrim(p_reason));
+  RETURN next_version;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION bandoche.save_oxidation_equipment(p_equipment text, p_name text, p_description text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF coalesce(btrim(p_name), '') = '' THEN RAISE EXCEPTION 'invalid equipment name'; END IF;
+  UPDATE bandoche.equipment SET name = btrim(p_name), description = btrim(p_description)
+    WHERE equipment_id = p_equipment AND process = 'oxidation';
+  RETURN FOUND;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION bandoche.assess_oxidation(timestamptz, timestamptz),
+  bandoche.tick_oxidation_samples(timestamptz), bandoche.prune_oxidation_samples(timestamptz),
+  bandoche.save_oxidation_threshold(text, text, text, numeric, numeric, numeric, text, text),
+  bandoche.save_oxidation_equipment(text, text, text)
+  FROM PUBLIC, anon, authenticated;
+DO $$
+DECLARE reader text;
+BEGIN
+  FOR reader IN SELECT rolname FROM pg_roles WHERE rolname IN ('fabscope_dashboard', 'bandoche_app') LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION bandoche.save_oxidation_threshold(text,text,text,numeric,numeric,numeric,text,text), bandoche.save_oxidation_equipment(text,text,text) TO %I', reader);
   END LOOP;
 END $$;
-GRANT INSERT ON bandoche.oxidation_criteria TO bandoche_app;
-DROP POLICY IF EXISTS oxidation_criteria_add ON bandoche.oxidation_criteria;
-CREATE POLICY oxidation_criteria_add ON bandoche.oxidation_criteria FOR INSERT TO bandoche_app WITH CHECK (true);
 
--- 처음 실행할 때 바로 이력이 보이도록 2시간 전부터 만듭니다.
-INSERT INTO bandoche.oxidation_clock (next_at)
-VALUES (date_bin('10 minutes', now() - interval '2 hours', timestamptz 'epoch'))
-ON CONFLICT DO NOTHING;
-SELECT bandoche.tick_oxidation();
-SELECT cron.schedule('fabscope-oxidation', '30 seconds', 'SELECT bandoche.tick_oxidation()');
-SELECT cron.schedule('fabscope-oxidation-cleanup', '10 18 * * *', 'SELECT bandoche.prune_oxidation()');
+SELECT bandoche.tick_oxidation_samples();
+SELECT cron.schedule('fabscope-oxidation-samples', '30 seconds', 'SELECT bandoche.tick_oxidation_samples()');
+SELECT cron.schedule('fabscope-oxidation-prune', '20 18 * * *', 'SELECT bandoche.prune_oxidation_samples()');
 COMMIT;

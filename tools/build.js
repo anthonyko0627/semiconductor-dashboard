@@ -18,8 +18,8 @@ checkDatabase().catch(() => {
   process.exitCode = 1;
 });
 
-// Only these front-end files belong in the static deployment.
-mkdirSync("dist", {recursive: true});
-for (const file of ["index.html", "style.css", "script.js", "oxidation.html", "oxidation.css", "oxidation.js"]) {
+// Only browser assets belong in the static deployment.
+mkdirSync("dist/ui", {recursive: true});
+for (const file of ["index.html", "style.css", "script.js", "ui/wafer.js", "ui/oxidation.js"]) {
   copyFileSync(file, "dist/" + file);
 }
