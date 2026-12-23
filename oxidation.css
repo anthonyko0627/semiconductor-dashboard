@@ -13,8 +13,9 @@ main .card h2 { font-size: 16px; margin-bottom: 8px; }
 .level-warning { color: #8a4b00; background: #fff1da; }
 .level-danger { color: #b4232c; background: #fde7e9; }
 .level-unknown { color: var(--muted); background: #edf1f7; }
-main table { width: 100%; border-collapse: collapse; font-size: 14px; }
-main th, main td { padding: 8px 10px; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; }
+/* style.css의 고정 폭 표를 풀어 좁은 화면에서는 가로로 스크롤합니다. */
+main table { width: 100%; min-width: max-content; table-layout: auto; border-collapse: collapse; font-size: 14px; }
+main th, main td { height: auto; padding: 8px 10px; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; font-size: 14px; }
 .table-scroll { overflow: auto; max-height: 340px; }
 main svg { width: 100%; height: auto; }
 svg text { font-size: 12px; fill: var(--muted); }
