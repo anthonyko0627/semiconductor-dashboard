@@ -5,10 +5,12 @@ const path = require("node:path");
 const root = path.join(__dirname, "..");
 const envFile = path.join(root, ".env.local");
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
-const apis = Object.fromEntries(["readings", "processes", "oxidation", "wafers"]
-  .map((name) => ["/api/" + name, require(path.join(root, "api", name))]));
+// api/ 와 ui/ 는 폴더에서 읽어, 업스트림에 파일이 늘어도 고치지 않게 한다.
+const apis = Object.fromEntries(fs.readdirSync(path.join(root, "api")).filter((file) => file.endsWith(".js"))
+  .map((file) => ["/api/" + path.basename(file, ".js"), require(path.join(root, "api", file))]));
 const types = {".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript; charset=utf-8"};
-const files = ["/index.html", "/style.css", "/script.js", "/ui/wafer.js", "/ui/oxidation.js"];
+const files = ["/index.html", "/style.css", "/script.js",
+  ...fs.readdirSync(path.join(root, "ui")).filter((file) => /\.(js|css)$/.test(file)).map((file) => "/ui/" + file)];
 const csp = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"))).headers[0].headers.at(-1).value;
 const port = 4173;
 
