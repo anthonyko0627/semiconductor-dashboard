@@ -1,5 +1,11 @@
+.env
+.env.*
+!.env.example
+.vercel/
+.bandoche/
 node_modules/
-.next/
-next-env.d.ts
-*.tsbuildinfo
-.env*.local
+dist/
+*.log
+*.pem
+*.key
+supabase/.temp/
