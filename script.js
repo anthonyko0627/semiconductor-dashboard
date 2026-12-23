@@ -315,7 +315,7 @@ function switchView() {
   historyView = location.hash === "#alarms";
   filter = 0;
   sortKey = "";
-  document.querySelectorAll("nav a").forEach(link => {
+  document.querySelectorAll('nav a[href^="#"]').forEach(link => {
     if ((link.hash === "#alarms") === historyView) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });

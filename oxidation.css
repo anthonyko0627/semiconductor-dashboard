@@ -1,0 +1,37 @@
+/* 산화 공정 화면에만 쓰는 스타일. 공통 색과 버튼은 style.css를 씁니다. */
+.note { color: var(--muted); font-size: 13px; }
+.furnaces, .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; margin-top: 16px; }
+.block { margin-top: 16px; }
+main .card { padding: 20px; background: white; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); min-width: 0; }
+main .card h2 { font-size: 16px; margin-bottom: 8px; }
+.furnace { text-align: left; display: block; width: 100%; }
+.furnace[aria-pressed="true"] { outline: 2px solid var(--blue); }
+.furnace strong { font-size: 18px; }
+.furnace progress { width: 100%; }
+.level { display: inline-block; padding: 1px 9px; border-radius: 20px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.level-normal { color: #006d5d; background: #e3f7f3; }
+.level-warning { color: #8a4b00; background: #fff1da; }
+.level-danger { color: #b4232c; background: #fde7e9; }
+.level-unknown { color: var(--muted); background: #edf1f7; }
+main table { width: 100%; border-collapse: collapse; font-size: 14px; }
+main th, main td { padding: 8px 10px; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.table-scroll { overflow: auto; max-height: 340px; }
+main svg { width: 100%; height: auto; }
+svg text { font-size: 12px; fill: var(--muted); }
+svg .band { fill: #00a89118; }
+svg .series { fill: none; stroke: var(--blue); stroke-width: 2; }
+svg .series.wet { stroke: var(--teal); }
+svg .bar-normal { fill: var(--blue); }
+svg .bar-warning, svg .dot-warning { fill: #e0911d; }
+svg .bar-danger, svg .dot-danger { fill: var(--red); }
+svg .bar-unknown { fill: #b8c2d1; }
+svg .dot-normal { fill: var(--blue); }
+#criteria-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; align-items: end; }
+#criteria-form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+#criteria-form .wide { grid-column: span 2; }
+#criteria-form input, #criteria-form select { height: 36px; border: 1px solid #d5deea; border-radius: 8px; padding: 0 8px; font: inherit; min-width: 0; }
+#form-message { grid-column: 1 / -1; }
+@media (max-width: 600px) {
+  #criteria-form .wide { grid-column: auto; }
+  .bar-inner nav { margin-left: 16px; gap: 14px; }
+}
